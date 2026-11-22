@@ -1,5 +1,9 @@
 # Launch Radar — token-radar-01
 
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/octaairi3/token-launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/octaairi3/token-launch-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
 A token launch radar for make.fun's `token-radar-01` bounty. The program reads the sealed
 DefiLlama snapshot, ranks every pre-token protocol it may plausibly launch its own token by
 an implied value derived only from the snapshot's figures, and writes a static dashboard a
@@ -73,3 +77,5 @@ a detail view, and a filtered view.
 ## License
 
 MIT — see `LICENSE`.
+
+<sub>Entered on [make.fun](https://make.fun/bounty/token-radar-01) — competition token-radar-01.</sub>
