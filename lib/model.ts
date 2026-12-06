@@ -357,7 +357,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       breadth_multiplier: round4(s.breadthMult),
       age_days: s.age,
     },
-    farm_steps: farmSteps(s.p, s.age).map(stepText),
+    farm_steps: farmSteps(s.p, s.age, s.implied).map(stepText),
   }));
 }
 
@@ -442,12 +442,21 @@ function weeklyAction(p: SnapshotProtocol, chain: string): string {
   return `Make one qualifying action on ${name} each week, such as a deposit, a withdrawal of a small slice, a claim or a governance vote`;
 }
 
+/** A dollar figure in the board's short form, for farm-plan text. */
+function fmtUsdShort(n: number): string {
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `$${Math.round(n / 1e3)}K`;
+  return `$${Math.round(n)}`;
+}
+
 /**
- * A protocol's farm plan: seven steps, each an action with a cost and a time, derived from
- * the protocol's own record (category, chains, TVL, age) and never from a list of names.
- * The plan states its capital, its network fees from the chain's fee tier, and its calendar.
+ * A protocol's farm plan: eight steps, each an action with a cost and a time, derived from
+ * the protocol's own record (category, chains, TVL, age) and its modeled implied value,
+ * never from a list of names. The plan states its capital, its network fees from the
+ * chain's fee tier, its calendar, and the snapshot-based triggers for its final review.
  */
-export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
+export function farmSteps(p: SnapshotProtocol, age: number | null, implied: number): FarmStep[] {
   const chain = chainOf(p);
   const second = secondChainOf(p);
   const capital = capitalFor(p);
@@ -498,6 +507,11 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       text: `Keep a farm log with the wallet address, every date, amount and transaction hash, and set a calendar reminder for the ${hold}-day review to keep, grow or unwind the position`,
       cost: 'nothing but the log itself',
       time: '10 minutes',
+    },
+    {
+      text: `At the ${hold}-day review, judge the position on this snapshot's own terms: keep farming while ${p.name}'s TVL holds above ${fmtUsdShort(p.tvl_usd / 2)} (half its snapshot TVL) and its 7-day change stays above -25%; grow the position by a quarter if TVL has risen since the snapshot; unwind if TVL halves, the protocol announces a token with no user allocation, or the venue closes. The modeled implied value behind this plan is ${fmtUsdShort(implied)} on $${capital} of capital, about ${Math.round(implied / capital)}x per farm dollar`,
+      cost: 'nothing to review; unwinding costs the usual network fee',
+      time: `${hold} days, then weekly`,
     },
   );
   return steps;

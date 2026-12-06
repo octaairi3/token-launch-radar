@@ -115,6 +115,8 @@ ol.steps { margin: 0 0 14px; padding-left: 20px; font-size: 14px; }
 ol.steps li { margin-bottom: 7px; }
 ol.steps b { font-weight: 600; }
 ol.steps .cost { display: block; color: var(--muted); font-size: 13px; }
+ul.flags { margin: 0 0 10px; padding-left: 18px; font-size: 13.5px; color: var(--muted); }
+ul.flags li { margin-bottom: 5px; }
 .foot { color: var(--faint); font-size: 12.5px; margin-top: 22px; border-top: 1px solid var(--line); padding-top: 12px; }
 @media (max-width: 760px) {
   .lede { grid-template-columns: 1fr; }

@@ -291,6 +291,70 @@
     return { action: s.slice(0, at), tail: s.slice(at + 1) };
   }
 
+  function fmtSignedUsd(n) {
+    return (n < 0 ? '-' : '+') + fmtUsd(Math.abs(n));
+  }
+
+  function whyRank(row) {
+    var base = row.tvl_usd * row.category_multiple;
+    var afterGrowth = base * row.growth_multiplier;
+    var afterMaturity = afterGrowth * row.maturity_multiplier;
+    var tilts = [
+      { label: '7-day growth tilt', delta: afterGrowth - base },
+      { label: 'Maturity tilt', delta: afterMaturity - afterGrowth },
+      { label: 'Chain breadth tilt', delta: row.implied_value_usd - afterMaturity }
+    ];
+    var strongest = tilts.slice().sort(function (a, b) { return Math.abs(b.delta) - Math.abs(a.delta); })[0];
+    var implieds = DATA.rows.map(function (r) { return r.implied_value_usd; }).sort(function (a, b) { return a - b; });
+    var median = implieds[Math.floor(implieds.length / 2)];
+    var leader = implieds[implieds.length - 1];
+    var driver = Math.abs(strongest.delta) < base * 0.02
+      ? 'No single tilt dominates: the rank is mostly category pricing on TVL.'
+      : 'The largest single driver is the ' + strongest.label.toLowerCase() + ' (' + fmtSignedUsd(strongest.delta) + ' against category pricing alone).';
+    return el('section', { class: 'detail-section' },
+      el('h3', { text: 'Why this rank' }),
+      el('div', { class: 'equation' },
+        el('div', null, el('span', { text: 'Category pricing alone (TVL x multiple)' }), el('b', { class: 'num', text: fmtUsd(base) })),
+        tilts.map(function (t) {
+          return el('div', null, el('span', { text: t.label }), el('b', { class: 'num', text: fmtSignedUsd(t.delta) }));
+        }),
+        el('div', { class: 'total' }, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
+      ),
+      el('p', { class: 'sub', text: driver + ' Rank ' + row.rank + ' of ' + DATA.board_size + ': this implied value is ' + Math.round((row.implied_value_usd / leader) * 100) + '% of the board leader\u2019s and ' + (row.implied_value_usd / median).toFixed(1) + 'x the board median (' + fmtUsd(median) + ').' })
+    );
+  }
+
+  function riskFlags(row) {
+    var flags = [];
+    var m = DATA.model;
+    if (row.category_comparables < 3) {
+      flags.push('Thin category evidence: the multiple rests on ' + row.category_comparables + ' live comparable' + (row.category_comparables === 1 ? '' : 's') + ', so it is shrunk toward the global median of ' + fmtMult(DATA.global_median_ratio) + ' and carries wider error bars.');
+    } else {
+      flags.push('Category evidence: ' + row.category_comparables + ' live comparables behind the multiple.');
+    }
+    if (row.age_days === null || row.age_days === undefined) {
+      flags.push('Age unrecorded: maturity uses the model\u2019s ' + m.unknown_age_days + '-day default, not a measured track record.');
+    } else if (row.age_days < 180) {
+      flags.push('Young protocol (' + fmtAge(row.age_days) + '): the long no-token runway is assumed, not yet proven.');
+    }
+    if (row.change_7d === null || row.change_7d === undefined) {
+      flags.push('7-day change unrecorded: the growth tilt is neutral for want of a figure.');
+    } else if (row.change_7d < 0) {
+      flags.push('TVL fell ' + fmtPct(row.change_7d).replace('+', '') + ' in 7 days: the growth tilt already discounts this, and a second falling week would cut the implied value further.');
+    }
+    if (!row.chains || row.chains.length <= 1) {
+      flags.push('Single-chain reach: the breadth tilt is neutral, and farming depends on one ecosystem\u2019s venues staying open.');
+    }
+    if (!row.on_watchlist) {
+      flags.push('Below the watchlist floor: an early row with smaller TVL, so the same model error moves its rank further.');
+    }
+    return el('section', { class: 'detail-section' },
+      el('h3', { text: 'Confidence and risk flags' }),
+      el('ul', { class: 'flags' }, flags.map(function (f) { return el('li', { text: f }); })),
+      el('p', { class: 'sub', text: 'Every flag above is read from this row\u2019s snapshot fields alone; nothing here uses information outside the frozen snapshot.' })
+    );
+  }
+
   function openDetail(slug) {
     var row = DATA.rows.filter(function (r) { return r.slug === slug; })[0];
     if (!row) return;
@@ -317,8 +381,11 @@
       ),
       el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same four multipliers price every protocol on the board. This figure is what a token issued today might be worth if the protocol\u2019s record stayed as it is; it is not a prediction that a token will be issued, or when.' })
     ));
+    dialog.appendChild(whyRank(row));
+    dialog.appendChild(riskFlags(row));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan \u2014 $' + row.farm_capital_usd + ' of capital, ' + row.farm_steps.length + ' steps' }),
+      el('p', { class: 'sub', text: 'Capital efficiency: the modeled implied value is ' + fmtUsd(row.implied_value_usd) + ' on $' + row.farm_capital_usd + ' of farm capital, about ' + Math.round(row.implied_value_usd / row.farm_capital_usd) + 'x per farm dollar. The final step states the snapshot-based triggers for keeping, growing or unwinding the position.' }),
       el('ol', { class: 'steps' }, row.farm_steps.map(function (s) {
         var parts = splitStep(s);
         return el('li', null, el('b', { text: parts.action }), parts.tail ? el('span', { class: 'cost', text: parts.tail }) : null);
