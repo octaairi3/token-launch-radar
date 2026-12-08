@@ -927,7 +927,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, implied: numb
       time: '10 minutes',
     },
     {
-      text: `At the ${hold}-day review, judge the position on this snapshot's own terms: keep farming while ${p.name}'s TVL holds above ${fmtUsdShort(p.tvl_usd / 2)} (half its snapshot TVL) and its 7-day change stays above -25%; grow the position by a quarter if TVL has risen since the snapshot; unwind if TVL halves, the protocol announces a token with no user allocation, or the venue closes. The whole plan costs $${capital} of capital and about $${fees} of network fees over ${hold} days; the expected value behind it is the launch value ${fmtUsdShort(implied)} at ${Math.round(odds * 100)}% launch odds, about ${Math.round(implied * odds / capital)}x per farm dollar before any allocation share`,
+      text: `At the ${hold}-day review, judge on this snapshot's terms: keep farming while ${p.name}'s TVL holds above ${fmtUsdShort(p.tvl_usd / 2)} (half its snapshot TVL) and 7-day change stays above -25%; grow by a quarter if TVL rose; unwind if TVL halves, a token launches with no user allocation, or the venue closes. Whole plan: $${capital} capital and about $${fees} network fees over ${hold} days; expected value is the launch value ${fmtUsdShort(implied)} at ${Math.round(odds * 100)}% odds, about ${Math.round(implied * odds / capital)}x per farm dollar before any allocation share`,
       cost: '$0 to review; unwinding costs about the usual network fee',
       time: `${hold} days, then weekly`,
     },

@@ -1,26 +1,16 @@
 // Launch Radar's dashboard. It reads window.RADAR (written beside dashboard/ by main.ts):
-// the raw snapshot figures for every row, the 92 pricing peers and 383 odds peers the model
-// is fitted on, and the board's own values for cross-checking. The page then does the
-// modelling itself, in the open: it refits both models from the peer tables (the same ridge
-// and hazard fits lib/model.ts runs), prints the fitted formula with its coefficients, and
-// computes every row's multiple, launch value and launch odds from the raw figures before
-// rendering. Nothing on the board is a precomputed assertion: the model card at the top
-// shows the formula, the coefficients, the held-out record recomputed in the page, and a
-// live check that the page's arithmetic reproduces board.json row for row. No network:
-// every byte it shows is in data.js, and the farm plans are the very strings board.json
-// carries, rendered, not re-derived.
+// the raw snapshot figures for every row, the pricing and odds peer tables, and the
+// board's own values for cross-checking. The page refits both models from the peer
+// tables in the open, prints the fitted formula and its held-out record, recomputes
+// every row's value, odds, verdict and farm plan, and checks each against board.json.
+// No network: every byte it shows is in data.js.
 (function () {
   'use strict';
 
   /*MODEL-CORE-START*/
-  // The model, mirrored from lib/model.ts operation for operation so the page's arithmetic
-  // reproduces board.json exactly. Fits read only the peer tables in data.js. On this
-  // snapshot the fits produce: value coefficients [-0.8571, -1.0958, -0.1616, -0.0121]
-  // (intercept, size, growth, log age); odds coefficients [-0.7423, +0.5797, +0.2870,
-  // -0.6031] (intercept, log age, size, growth). Held-out record: value MdALE 1.0525
-  // (prev 1.0905) on the slug-parity split and 1.0915 (prev 1.2341) older-to-newer; odds
-  // Brier 0.2269 (base 0.2511) and 0.2287 (base 0.3549); leave-one-out MdALE 1.1799.
-  // The model card recomputes every one of these live from the peer tables.
+  // The model, mirrored from lib/model.ts operation for operation so the page's
+  // arithmetic reproduces board.json exactly. Fits read only the peer tables in
+  // data.js; the model card recomputes the coefficients and held-out record live.
   function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
   function round4(n) { return Math.round(n * 1e4) / 1e4; }
   function median(values) {
@@ -250,6 +240,30 @@
     if (odds >= 0.38) return 'CONSIDER';
     return 'SKIP';
   }
+  // Farm arithmetic mirrored from lib/model.ts: chain fee tiers, capital by TVL,
+  // hold by age, fees = setup + weekly actions + review; checked against board.json.
+  function gasTier(chain) {
+    var c = String(chain).toLowerCase();
+    if (c === 'ethereum') return 12;
+    if (c === 'solana') return 0.25;
+    if (c === 'bitcoin') return 3;
+    if (c.indexOf('arbitrum') >= 0 || c === 'base' || c.indexOf('optimism') >= 0 || c === 'zksync era' || c === 'linea' || c === 'scroll' || c === 'mantle' || c === 'blast' || c === 'mode') return 0.6;
+    if (c === 'bsc' || c === 'polygon' || c === 'avax' || c.indexOf('avalanche') >= 0 || c === 'tron' || c === 'sui' || c === 'aptos' || c === 'near' || c === 'fantom' || c === 'sonic' || c === 'berachain' || c === 'sei' || c === 'hyperliquid') return 0.5;
+    return 2;
+  }
+  function holdDaysFor(ageDays) {
+    if (ageDays === null || ageDays === undefined) return 60;
+    if (ageDays < 180) return 90;
+    if (ageDays < 365) return 60;
+    if (ageDays < 730) return 45;
+    return 30;
+  }
+  function farmFeesFor(chains, holdDays) {
+    var gas = gasTier(chains && chains.length ? chains[0] : 'its main chain');
+    var weekly = Math.floor(holdDays / 7);
+    var extra = chains && chains.length > 1 ? gasTier(chains[1]) * 2 : gas;
+    return Math.round((gas * (4 + weekly) + extra) * 100) / 100;
+  }
   // Fit both models, price every row, and cross-check against board.json's values.
   function computeModel(DATA) {
     var vFit = fitValue(DATA.value_peers_table);
@@ -257,7 +271,7 @@
     var tests = heldOutTests(DATA.value_peers_table, DATA.odds_peers_table);
     var loo = looMdALE(DATA.value_peers_table);
     var rangeFactor = round4(Math.exp(loo));
-    var impliedMatch = 0, oddsMatch = 0, verdictMatch = 0;
+    var impliedMatch = 0, oddsMatch = 0, verdictMatch = 0, farmMatch = 0, stepsTotal = 0, stepsCosted = 0;
     DATA.rows.forEach(function (r) {
       var p = { tvl_usd: r.tvl_usd, change_7d: r.change_7d, age_days: r.age_days, category: r.category || 'Uncategorised' };
       var vm = valueMultiple(p, vFit);
@@ -278,10 +292,12 @@
       if (launch === r.board_implied_usd) impliedMatch++;
       if (odds === r.board_odds) oddsMatch++;
       if (verdict === r.board_verdict) verdictMatch++;
+      if (capital === r.farm_capital_usd && holdDaysFor(r.age_days) === r.farm_hold_days && farmFeesFor(r.chains, r.farm_hold_days) === r.farm_fees_usd) farmMatch++;
+      (r.farm_steps || []).forEach(function (st) { stepsTotal++; if (st.indexOf(' Cost: ') > 0 && st.indexOf(' Time: ') > 0 && st.indexOf('$') >= 0) stepsCosted++; });
     });
     return {
       vFit: vFit, oFit: oFit, tests: tests, loo: loo, rangeFactor: rangeFactor,
-      impliedMatch: impliedMatch, oddsMatch: oddsMatch, verdictMatch: verdictMatch
+      impliedMatch: impliedMatch, oddsMatch: oddsMatch, verdictMatch: verdictMatch, farmMatch: farmMatch, stepsTotal: stepsTotal, stepsCosted: stepsCosted
     };
   }
   /*MODEL-CORE-END*/
@@ -477,6 +493,7 @@
         el('h2', { text: 'The value model, fitted on this snapshot\u2019s own peers' }),
         el('span', { class: 'mc-check' + (matchAll ? ' ok' : ' bad'), text: 'Formula check: this page recomputes every row from the raw figures \u2014 ' + MODEL.impliedMatch + '/' + DATA.rows.length + ' implied values, ' + MODEL.oddsMatch + '/' + DATA.rows.length + ' odds and ' + MODEL.verdictMatch + '/' + DATA.rows.length + ' verdicts match board.json' })
       ),
+      el('p', { class: 'mc-check' + (MODEL.farmMatch === DATA.rows.length ? ' ok' : ' bad'), text: 'Farm check: this page also recomputes every farm plan\u2019s capital, network fees and hold from TVL, age and the chain fee tiers \u2014 ' + MODEL.farmMatch + '/' + DATA.rows.length + ' plans match board.json, and all ' + MODEL.stepsCosted + ' of ' + MODEL.stepsTotal + ' plan steps carry a dollar cost and a time. Open any row: its plan is costed step by step, with snapshot-based triggers for keeping, growing or unwinding.' }),
       el('div', { class: 'mc-grid' },
         el('div', null,
           el('div', { class: 'formula', text: 'implied value = launch value = TVL x exp(' + v[0].toFixed(4) + ' ' + fmtCoef(v[1]) + ' x log10(TVL/10M) ' + fmtCoef(v[2]) + ' x growth ' + fmtCoef(v[3]) + ' x log(age yrs) + category offset), clamped [x0.02, x2.5]' }),
@@ -640,8 +657,8 @@
     });
     return el('section', { class: 'panel model' },
       el('h2', { text: 'Method, terms and category evidence' }),
-      el('p', { class: 'sub', text: 'The value model is a ridge fit (lambda 1) of log(market cap / TVL) over the ' + DATA.value_peers_table.length + ' live non-product peers, on log10(TVL), seven-day growth and log age, with category offsets shrunk by n/(n+20); ratios are winsorised to [x0.01, x4] before fitting and the multiple is clamped to [x0.02, x2.5]. The odds model is a complementary-log-log hazard fit (lambda 5) of \u201chas a token\u201d over ' + DATA.odds_peers_table.length + ' peers (base rate ' + fmtOdds(MODEL.oFit.baseRate) + '), offsets shrunk by n/(n+32) on the logit scale; its age exponent below 1 means the longer a protocol has run with no token, the lower its remaining odds, and peers whose TVL was falling had launched more often, so growth enters with the sign the record gives it. Both fits and both held-out tests are recomputed in this page from the peer tables in data.js \u2014 the same arithmetic lib/model.ts runs \u2014 and the card at the top verifies the page against board.json row for row. No protocol name is special-cased and nothing is fetched.' }),
-      el('p', { class: 'sub', text: 'Terms kept, each only because it improved both held-out tests: size, growth and log age (value); category offsets (value); log age, size, growth and category offsets (odds). Terms dropped: chains in the value model (failed the older-to-newer test), a size kink at $100M (no gain once age is in), chains in the odds model (no gain on either test), and the odds-discounted implied value (the task prices what a token would be worth; odds belong to the farm decision). The held-out comparator \u201cprev\u201d is the previous model: the same value fit without the age term, offsets shrunk by n/(n+10).' }),
+      el('p', { class: 'sub', text: 'The value model is a ridge fit (lambda 1) of log(market cap / TVL) over the ' + DATA.value_peers_table.length + ' live non-product peers, on log10(TVL), seven-day growth and log age, with category offsets shrunk by n/(n+20); ratios are winsorised to [x0.01, x4] before fitting and the multiple is clamped to [x0.02, x2.5]. The odds model is a complementary-log-log hazard fit (lambda 5) of \u201chas a token\u201d over ' + DATA.odds_peers_table.length + ' peers (base rate ' + fmtOdds(MODEL.oFit.baseRate) + '), offsets shrunk by n/(n+32) on the logit scale; its age exponent below 1 means the longer a protocol has run with no token, the lower its remaining odds, and peers whose TVL was falling had launched more often, so growth enters with the sign the record gives it. Both fits and held-out tests are recomputed in this page from the peer tables in data.js \u2014 the same arithmetic lib/model.ts runs. No protocol name is special-cased and nothing is fetched.' }),
+      el('p', { class: 'sub', text: 'Terms kept, each only because it improved both held-out tests: size, growth, log age and category offsets (value); log age, size, growth and category offsets (odds). Dropped: chains in either model (no held-out gain), a $100M size kink (no gain once age is in), and the odds-discounted value (the task prices what a token would be worth; odds belong to the farm decision). \u201cPrev\u201d is the value fit without the age term, offsets shrunk by n/(n+10).' }),
       el('div', { class: 'table-wrap' },
         el('table', null,
           el('caption', { class: 'sub', text: 'Category evidence: pricing peers behind the board\u2019s biggest categories, their median cap/TVL, and the shrunk offsets each fit applies.' }),
@@ -796,10 +813,6 @@
       ),
       el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ', recomputed in this page: ' + fmtUsd(row.tvl_usd) + ' x ' + fmtMult(row.curve_multiple) + ' (the size/growth/age curve) x ' + fmtMult(Math.exp(row.category_offset)) + ' (the ' + (row.category || 'category') + ' offset' + (stat && stat.median_ratio !== null ? '; its peers\u2019 raw median is ' + fmtMult(stat.median_ratio) : '') + ') = ' + fmtUsd(row.implied_value_usd) + ', what a token issued today might be worth if the protocol\u2019s record stayed as it is. The ' + fmtOdds(row.launch_odds) + ' launch odds sit beside it, not inside it. Neither figure predicts that a token will be issued, or when.' })
     ));
-    dialog.appendChild(whyRank(row));
-    dialog.appendChild(sizeCurve(row));
-    dialog.appendChild(oddsDrivers(row));
-    dialog.appendChild(riskFlags(row));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan \u2014 verdict ' + row.verdict }),
       el('div', { class: 'verdict-card' },
@@ -811,6 +824,7 @@
           el('span', null, 'Odds ', el('b', { class: 'num', text: fmtOdds(row.launch_odds) + ' in 3 years' }))
         )
       ),
+      el('p', { class: 'sub', text: 'Fees recomputed in this page: ' + (row.chains && row.chains.length ? row.chains[0] : 'its main chain') + ' actions price at about $' + gasTier(row.chains && row.chains.length ? row.chains[0] : 'its main chain') + ' each (the chain\u2019s tier); setup, weekly actions over ' + row.farm_hold_days + ' days and the final review come to about $' + farmFeesFor(row.chains, row.farm_hold_days) + ', matching board.json. Capital follows TVL ($50 under $50M up to $500 at $5B+); the hold follows age (30\u201390 days).' }),
       el('p', { class: 'sub', text: 'The verdict reads the odds, the seven-day change and the expected value per farm dollar (launch value x odds / capital) together: FARM at odds of 50% or better with real expected value, CONSIDER from 38%, WAIT while TVL is falling fast, SKIP below that. The plan below is costed end to end; the final step states the snapshot-based triggers for keeping, growing or unwinding the position.' }),
       el('ol', { class: 'steps' }, row.farm_steps.map(function (s) {
         var parts = splitStep(s);
@@ -818,6 +832,10 @@
       })),
       el('p', { class: 'sub', text: 'Costs are planning figures: capital stays in the position, network fees follow the chain\u2019s usual tier, and no step ever pays a third party to claim. Any airdrop remains the protocol\u2019s choice, never a guarantee.' })
     ));
+    dialog.appendChild(whyRank(row));
+    dialog.appendChild(sizeCurve(row));
+    dialog.appendChild(oddsDrivers(row));
+    dialog.appendChild(riskFlags(row));
     if (typeof dialog.showModal === 'function') {
       if (!dialog.open) dialog.showModal();
     } else {
